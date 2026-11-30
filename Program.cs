@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -828,6 +829,8 @@ namespace VanishApp
         private readonly LineProgress progress = new LineProgress();
         private readonly Label settingsLabel = new Label();
         private readonly Label statsLabel = new Label();
+        private readonly RoundButton fullscreenButton = new RoundButton();
+        private readonly RoundButton storageButton = new RoundButton();
 
         private readonly PillLabel clipBadge = new PillLabel();
         private readonly ClipCard leftCard = new ClipCard();
@@ -842,6 +845,9 @@ namespace VanishApp
         // Параметры нарезки (меняются в окне «Настройки клипов»).
         private int clipCount = 5;
         private bool subtitlesEnabled = true;
+        private FormWindowState previousWindowState = FormWindowState.Normal;
+        private FormBorderStyle previousBorderStyle = FormBorderStyle.FixedSingle;
+        private bool fullscreen;
 
         public MainForm()
         {
@@ -851,8 +857,9 @@ namespace VanishApp
             Text = "Vanish — нарезка длинных видео на клипы";
             ClientSize = new Size(1040, 670);
             StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MaximizeBox = true;
+            MinimumSize = new Size(900, 600);
             BackColor = Theme.BgBottom;
             ForeColor = Theme.TextMain;
             Font = new Font("Segoe UI", 9.75f);
@@ -860,6 +867,7 @@ namespace VanishApp
             KeyPreview = true;
             DragEnter += MainFormOnDragEnter;
             DragDrop += MainFormOnDragDrop;
+            Resize += MainFormOnResize;
 
             BuildHeader();
             BuildHero();
@@ -870,7 +878,184 @@ namespace VanishApp
 
             LoadAppIcon();
             UpdateLinkPlaceholder();
+            LoadExistingClips();
             ResumeLayout(false);
+            LayoutResponsive();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            LayoutResponsive();
+        }
+
+        private void MainFormOnResize(object sender, EventArgs e)
+        {
+            LayoutResponsive();
+        }
+
+        private void LayoutResponsive()
+        {
+            if (ClientSize.Width < 1 || ClientSize.Height < 1 || navLinks == null)
+            {
+                return;
+            }
+
+            int width = ClientSize.Width;
+            int height = ClientSize.Height;
+            int margin = Math.Max(30, Math.Min(64, width / 28));
+            int headerRight = width - margin;
+
+            authPill.Left = Math.Max(24, headerRight - authPill.Width);
+            storageButton.Left = Math.Max(24, authPill.Left - storageButton.Width - 12);
+            fullscreenButton.Left = Math.Max(24, storageButton.Left - fullscreenButton.Width - 10);
+
+            int navRight = fullscreenButton.Left - 16;
+            int navTotal = navLinks.Sum(link => link.Width) + 8 * (navLinks.Length - 1);
+            int navX = Math.Max(170, navRight - navTotal);
+            foreach (Label link in navLinks)
+            {
+                link.Left = navX;
+                navX += link.Width + 8;
+            }
+
+            int contentTop = 80;
+            int footerHeight = 28;
+            int bottom = height - footerHeight;
+            int columnGap = Math.Max(28, width / 32);
+            int leftWidth = Math.Max(440, Math.Min(760, (int)(width * 0.53f)));
+            int rightLeft = margin + leftWidth + columnGap;
+            int rightWidth = Math.Max(240, width - rightLeft - margin);
+
+            heroTitle.Left = margin - 4;
+            heroTitle.Top = contentTop;
+            heroTitle.Width = leftWidth;
+            heroSubtitle.Left = margin;
+            heroSubtitle.Top = contentTop + 178;
+            heroSubtitle.Width = leftWidth;
+
+            linkPanel.Left = margin;
+            linkPanel.Top = contentTop + 246;
+            linkPanel.Width = leftWidth;
+            linkBox.Width = Math.Max(100, linkPanel.Width - 34);
+            linkPlaceholder.Width = Math.Max(100, linkPanel.Width - 60);
+
+            int actionTop = linkPanel.Bottom + 16;
+            int actionGap = 20;
+            int actionWidth = Math.Max(180, (leftWidth - actionGap) / 2);
+            uploadButton.Left = margin;
+            uploadButton.Top = actionTop;
+            uploadButton.Width = actionWidth;
+            cutButton.Left = uploadButton.Right + actionGap;
+            cutButton.Top = actionTop;
+            cutButton.Width = Math.Max(180, leftWidth - actionWidth - actionGap);
+
+            hintLabel.Left = margin;
+            hintLabel.Top = actionTop + 68;
+            hintLabel.Width = leftWidth;
+            statusLabel.Left = margin;
+            statusLabel.Top = hintLabel.Bottom + 4;
+            statusLabel.Width = leftWidth;
+            progress.Left = margin;
+            progress.Top = statusLabel.Bottom + 6;
+            progress.Width = leftWidth;
+            settingsLabel.Left = margin;
+            settingsLabel.Top = Math.Max(progress.Bottom + 18, bottom - 30);
+            settingsLabel.Width = leftWidth;
+
+            clipBadge.Left = rightLeft;
+            clipBadge.Top = contentTop + 6;
+            clipBadge.Width = rightWidth;
+
+            int cardGap = Math.Max(12, rightWidth / 24);
+            int cardWidth = Math.Max(82, (rightWidth - cardGap * 2) / 3);
+            int cardTop = clipBadge.Bottom + 56;
+            int cardHeight = Math.Max(180, Math.Min(430, bottom - cardTop - 18));
+            leftCard.Left = rightLeft;
+            leftCard.Top = cardTop;
+            leftCard.Size = new Size(cardWidth, cardHeight);
+            centerCard.Left = leftCard.Right + cardGap;
+            centerCard.Top = cardTop;
+            centerCard.Size = new Size(cardWidth, cardHeight);
+            rightCard.Left = centerCard.Right + cardGap;
+            rightCard.Top = cardTop;
+            rightCard.Size = new Size(cardWidth, cardHeight);
+
+            statsLabel.Left = 0;
+            statsLabel.Top = height - 22;
+            statsLabel.Width = width;
+            Invalidate();
+        }
+
+        private string ClipsDirectory
+        {
+            get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Нарезка"); }
+        }
+
+        private void LoadExistingClips()
+        {
+            try
+            {
+                if (!Directory.Exists(ClipsDirectory))
+                {
+                    return;
+                }
+
+                clipFiles = Directory.GetFiles(ClipsDirectory)
+                    .Where(file => IsVideoFile(file))
+                    .OrderByDescending(file => File.GetLastWriteTimeUtc(file))
+                    .ToArray();
+
+                if (clipFiles.Length > 0)
+                {
+                    clipBadge.Text = "В хранилище: " + clipFiles.Length + " клипов";
+                    SetStatus("Найдено сохранённых клипов: " + clipFiles.Length + ". Нажмите «Клипы», чтобы открыть хранилище.", Theme.TextMuted);
+                }
+            }
+            catch
+            {
+                clipFiles = null;
+            }
+        }
+
+        private static bool IsVideoFile(string file)
+        {
+            string extension = Path.GetExtension(file).ToLowerInvariant();
+            return extension == ".mp4" || extension == ".mov" || extension == ".mkv" || extension == ".webm" || extension == ".avi";
+        }
+
+        private void FullscreenButtonOnClick(object sender, EventArgs e)
+        {
+            ToggleFullscreen();
+        }
+
+        private void ToggleFullscreen()
+        {
+            if (!fullscreen)
+            {
+                previousWindowState = WindowState;
+                previousBorderStyle = FormBorderStyle;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Maximized;
+                fullscreen = true;
+                fullscreenButton.Text = "Оконный режим  F11";
+            }
+            else
+            {
+                FormBorderStyle = previousBorderStyle;
+                WindowState = previousWindowState == FormWindowState.Minimized ? FormWindowState.Normal : previousWindowState;
+                fullscreen = false;
+                fullscreenButton.Text = "Во весь экран  F11";
+            }
+        }
+
+        private void StorageButtonOnClick(object sender, EventArgs e)
+        {
+            LoadExistingClips();
+            using (ClipStorageDialog dialog = new ClipStorageDialog(ClipsDirectory, clipFiles ?? new string[0]))
+            {
+                dialog.ShowDialog(this);
+            }
         }
 
         // Системная шапка окна: почти чёрная полоса заголовка, чтобы не выделяться.
@@ -918,7 +1103,37 @@ namespace VanishApp
                 navX += navWidths[i] + navGap;
             }
 
+            storageButton.Text = "Клипы";
+            storageButton.Font = new Font("Segoe UI", 9f);
+            storageButton.ForeColor = Theme.TextMuted;
+            storageButton.TopColor = Theme.PillFill;
+            storageButton.BottomColor = Theme.PillFill;
+            storageButton.HoverTopColor = Theme.PillFillHover;
+            storageButton.HoverBottomColor = Theme.PillFillHover;
+            storageButton.BorderColor = Theme.PillBorder;
+            storageButton.BorderWidth = 1;
+            storageButton.CornerRadius = 10;
+            storageButton.Size = new Size(78, 32);
+            storageButton.Location = new Point(930, 60);
+            storageButton.Click += StorageButtonOnClick;
+
+            fullscreenButton.Text = "Во весь экран  F11";
+            fullscreenButton.Font = new Font("Segoe UI", 8.5f);
+            fullscreenButton.ForeColor = Theme.TextMuted;
+            fullscreenButton.TopColor = Theme.PillFill;
+            fullscreenButton.BottomColor = Theme.PillFill;
+            fullscreenButton.HoverTopColor = Theme.PillFillHover;
+            fullscreenButton.HoverBottomColor = Theme.PillFillHover;
+            fullscreenButton.BorderColor = Theme.PillBorder;
+            fullscreenButton.BorderWidth = 1;
+            fullscreenButton.CornerRadius = 10;
+            fullscreenButton.Size = new Size(142, 32);
+            fullscreenButton.Location = new Point(778, 60);
+            fullscreenButton.Click += FullscreenButtonOnClick;
+
             Controls.Add(authPill);
+            Controls.Add(storageButton);
+            Controls.Add(fullscreenButton);
 
             foreach (Label link in navLinks)
             {
@@ -1607,9 +1822,21 @@ namespace VanishApp
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape)
+            if (e.KeyCode == Keys.F11)
             {
-                ResetForm();
+                ToggleFullscreen();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                if (fullscreen)
+                {
+                    ToggleFullscreen();
+                }
+                else
+                {
+                    ResetForm();
+                }
                 e.Handled = true;
             }
 
@@ -2308,6 +2535,133 @@ namespace VanishApp
             }
 
             return name.Trim();
+        }
+    }
+
+    // Окно хранилища: показывает все ранее созданные клипы из папки «Нарезка».
+    internal sealed class ClipStorageDialog : Form
+    {
+        private readonly string directory;
+        private readonly ListBox filesList = new ListBox();
+        private readonly Label countLabel = new Label();
+        private readonly RoundButton openButton = new RoundButton();
+        private readonly RoundButton folderButton = new RoundButton();
+
+        public ClipStorageDialog(string directory, string[] files)
+        {
+            this.directory = directory;
+            SuspendLayout();
+            Text = "Хранилище клипов — Vanish";
+            ClientSize = new Size(620, 430);
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            BackColor = Theme.BgBottom;
+            ForeColor = Theme.TextMain;
+            Font = new Font("Segoe UI", 9.75f);
+
+            Label title = new Label
+            {
+                Text = "Хранилище клипов",
+                Font = new Font("Segoe UI", 18f, FontStyle.Bold),
+                ForeColor = Theme.TextMain,
+                BackColor = Color.Transparent,
+                Location = new Point(24, 18),
+                AutoSize = true
+            };
+            countLabel.Text = "Сохранённые клипы открываются двойным щелчком";
+            countLabel.Font = new Font("Segoe UI", 9.5f);
+            countLabel.ForeColor = Theme.TextMuted;
+            countLabel.Location = new Point(26, 58);
+            countLabel.Size = new Size(560, 22);
+
+            filesList.Location = new Point(24, 90);
+            filesList.Size = new Size(572, 260);
+            filesList.BackColor = Theme.PillFill;
+            filesList.ForeColor = Theme.TextMain;
+            filesList.BorderStyle = BorderStyle.FixedSingle;
+            filesList.Font = new Font("Segoe UI", 10f);
+            filesList.HorizontalScrollbar = true;
+            filesList.DoubleClick += (s, e) => OpenSelected();
+            filesList.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { OpenSelected(); e.Handled = true; } };
+
+            foreach (string file in files ?? new string[0])
+            {
+                filesList.Items.Add(file);
+            }
+            countLabel.Text = (filesList.Items.Count == 0 ? "Пока нет созданных клипов" : "Клипов в хранилище: " + filesList.Items.Count + ". Двойной щелчок — открыть.");
+
+            ConfigureButton(openButton, "Открыть клип", new Point(24, 370), 180);
+            openButton.Click += (s, e) => OpenSelected();
+            ConfigureButton(folderButton, "Открыть папку", new Point(218, 370), 180);
+            folderButton.Click += (s, e) => OpenFolder();
+
+            RoundButton closeButton = new RoundButton();
+            ConfigureButton(closeButton, "Закрыть", new Point(412, 370), 184);
+            closeButton.Click += (s, e) => Close();
+            CancelButton = closeButton;
+
+            Controls.Add(title);
+            Controls.Add(countLabel);
+            Controls.Add(filesList);
+            Controls.Add(openButton);
+            Controls.Add(folderButton);
+            Controls.Add(closeButton);
+            ResumeLayout(false);
+        }
+
+        private static void ConfigureButton(RoundButton button, string text, Point location, int width)
+        {
+            button.Text = text;
+            button.Font = new Font("Segoe UI", 10f);
+            button.ForeColor = Color.White;
+            button.TopColor = Theme.PillFill;
+            button.BottomColor = Theme.PillFill;
+            button.HoverTopColor = Theme.PillFillHover;
+            button.HoverBottomColor = Theme.PillFillHover;
+            button.BorderColor = Theme.PillBorder;
+            button.BorderWidth = 1;
+            button.CornerRadius = 11;
+            button.Location = location;
+            button.Size = new Size(width, 44);
+        }
+
+        private void OpenSelected()
+        {
+            if (filesList.SelectedItem == null)
+            {
+                return;
+            }
+            string file = filesList.SelectedItem.ToString();
+            try
+            {
+                Process.Start(file);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось открыть клип:\n" + ex.Message, "Vanish", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void OpenFolder()
+        {
+            try
+            {
+                Directory.CreateDirectory(directory);
+                Process.Start("explorer.exe", "\"" + directory + "\"");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Не удалось открыть папку:\n" + ex.Message, "Vanish", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            WindowChrome.ApplyDarkTitleBar(Handle);
         }
     }
 
