@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -850,6 +851,7 @@ namespace VanishApp
         private bool subtitlesEnabled = true;
         private string aspectRatio = "9:16";
         private string outputQuality = "720p";
+        private bool smartHighlights = true;
         private FormWindowState previousWindowState = FormWindowState.Normal;
         private FormBorderStyle previousBorderStyle = FormBorderStyle.FixedSingle;
         private bool fullscreen;
@@ -1471,7 +1473,7 @@ namespace VanishApp
 
         private void SettingsLabelOnClick(object sender, EventArgs e)
         {
-            using (SettingsDialog dialog = new SettingsDialog(clipCount, subtitlesEnabled, aspectRatio, outputQuality))
+            using (SettingsDialog dialog = new SettingsDialog(clipCount, subtitlesEnabled, aspectRatio, outputQuality, smartHighlights))
             {
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
@@ -1479,6 +1481,7 @@ namespace VanishApp
                     subtitlesEnabled = dialog.Subtitles;
                     aspectRatio = dialog.AspectRatio;
                     outputQuality = dialog.OutputQuality;
+                    smartHighlights = dialog.SmartHighlights;
                     UpdateSettingsLabel();
                     SetStatus("Настройки клипов обновлены: " + clipCount + " клипов" +
                         (subtitlesEnabled ? ", субтитры включены." : ", субтитры выключены."), Theme.TextMuted);
@@ -1495,7 +1498,7 @@ namespace VanishApp
             else
             {
                 settingsLabel.Text = "Настройки клипов ⌄      " + clipCount + " клипов, " + aspectRatio + ", " + outputQuality +
-                    (subtitlesEnabled ? ", субтитры" : ", без субтитров");
+                    (subtitlesEnabled ? ", субтитры" : ", без субтитров") + (smartHighlights ? ", AI" : ", равные части");
             }
         }
 
@@ -1665,7 +1668,7 @@ namespace VanishApp
                 c => ReportProgress(20 + (int)(c * 0.80)),
                 s => ReportStatus(s, Theme.Accent),
                 () => cancelCut,
-                aspectRatio, outputQuality,
+                aspectRatio, outputQuality, smartHighlights,
                 out outputs, out cutError);
 
             if (outputs != null && outputs.Length > 0)
@@ -2028,23 +2031,25 @@ namespace VanishApp
         public bool Subtitles;
         public string AspectRatio;
         public string OutputQuality;
+        public bool SmartHighlights;
 
         private readonly RoundButton fiveButton = new RoundButton();
         private readonly RoundButton tenButton = new RoundButton();
         private readonly RoundButton subtitlesButton = new RoundButton();
 
-        public SettingsDialog(int currentCount, bool currentSubtitles, string currentAspectRatio, string currentQuality)
+        public SettingsDialog(int currentCount, bool currentSubtitles, string currentAspectRatio, string currentQuality, bool currentSmartHighlights)
         {
             ClipCount = currentCount;
             Subtitles = currentSubtitles;
             AspectRatio = currentAspectRatio;
             OutputQuality = currentQuality;
+            SmartHighlights = currentSmartHighlights;
 
             SuspendLayout();
             DoubleBuffered = true;
 
             Text = "Настройки клипов — Vanish";
-            ClientSize = new Size(480, 430);
+            ClientSize = new Size(480, 490);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -2118,6 +2123,10 @@ namespace VanishApp
             sdButton.Click += (s, e) => { OutputQuality = "720p"; RefreshFormat(); };
             hdButton.Click += (s, e) => { OutputQuality = "1080p"; RefreshFormat(); };
 
+            Label aiLabel = new Label { Text = "AI-нарезка", Font = new Font("Segoe UI", 11f), ForeColor = Theme.TextMain, BackColor = Color.Transparent, Location = new Point(26, 354), AutoSize = true };
+            RoundButton aiButton = new RoundButton { Text = SmartHighlights ? "Умный выбор лучших моментов" : "Равные части", Font = new Font("Segoe UI", 10f), ForeColor = Theme.TextMain, TopColor = Theme.PillFill, BottomColor = Theme.PillFill, HoverTopColor = Theme.PillFillHover, HoverBottomColor = Theme.PillFillHover, BorderColor = Theme.PillBorder, BorderWidth = 1, CornerRadius = 12, Location = new Point(26, 384), Size = new Size(428, 40) };
+            aiButton.Click += (s, e) => { SmartHighlights = !SmartHighlights; aiButton.Text = SmartHighlights ? "Умный выбор лучших моментов" : "Равные части"; };
+
             RoundButton cancel = new RoundButton
             {
                 Text = "Отмена",
@@ -2130,7 +2139,7 @@ namespace VanishApp
                 BorderColor = Theme.PillBorder,
                 BorderWidth = 1,
                 CornerRadius = 12,
-                Location = new Point(26, 362),
+                Location = new Point(26, 438),
                 Size = new Size(204, 46)
             };
             cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
@@ -2147,7 +2156,7 @@ namespace VanishApp
                 PressedTopColor = Theme.AccentPressedLight,
                 PressedBottomColor = Theme.AccentPressedDark,
                 CornerRadius = 12,
-                Location = new Point(242, 362),
+                Location = new Point(242, 438),
                 Size = new Size(212, 46)
             };
             save.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
@@ -2167,6 +2176,8 @@ namespace VanishApp
             Controls.Add(qualityLabel);
             Controls.Add(sdButton);
             Controls.Add(hdButton);
+            Controls.Add(aiLabel);
+            Controls.Add(aiButton);
             Controls.Add(cancel);
             Controls.Add(save);
 
@@ -2420,7 +2431,7 @@ namespace VanishApp
         // Режет видео на count вертикальных клипов 9:16 и складывает их в outDir.
         public static void Cut(string ffmpeg, string input, string outDir, int count, bool subtitles,
             Action<double> onProgress, Action<string> onStatus, Func<bool> isCancelled,
-            string aspectRatio, string quality,
+            string aspectRatio, string quality, bool smartHighlights,
             out string[] outputs, out string error)
         {
             outputs = null;
@@ -2433,6 +2444,16 @@ namespace VanishApp
             }
 
             double segment = duration / count;
+            double[] starts = new double[count];
+            if (smartHighlights)
+            {
+                onStatus("AI-анализ: ищу самые активные фрагменты...");
+                starts = FindHighlightStarts(ffmpeg, input, duration, count, segment);
+            }
+            else
+            {
+                for (int n = 0; n < count; n++) starts[n] = n * segment;
+            }
             string baseName = SanitizeFileName(Path.GetFileNameWithoutExtension(input));
             if (baseName.Length == 0)
             {
@@ -2450,7 +2471,7 @@ namespace VanishApp
                     return;
                 }
 
-                double start = i * segment;
+                double start = starts[i];
                 string outFile = Path.Combine(outDir, string.Format("{0}_clip{1:00}.mp4", baseName, i + 1));
                 outputs[i] = outFile;
 
@@ -2466,6 +2487,51 @@ namespace VanishApp
             }
 
             onProgress(100);
+        }
+
+        private static double[] FindHighlightStarts(string ffmpeg, string input, double duration, int count, double segment)
+        {
+            List<double> active = new List<double>();
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(ffmpeg)
+                {
+                    Arguments = "-hide_banner -i \"" + input + "\" -af silencedetect=noise=-35dB:d=0.4 -f null NUL",
+                    UseShellExecute = false,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                };
+                string diagnostics;
+                using (Process p = Process.Start(psi))
+                {
+                    diagnostics = p.StandardError.ReadToEnd();
+                    p.WaitForExit();
+                }
+                List<double> silenceStarts = new List<double>();
+                List<double> silenceEnds = new List<double>();
+                foreach (Match m in Regex.Matches(diagnostics, @"silence_(start|end):\s*([0-9.]+)"))
+                {
+                    double value;
+                    if (!double.TryParse(m.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value)) continue;
+                    if (m.Groups[1].Value == "start") silenceStarts.Add(value); else silenceEnds.Add(value);
+                }
+                double cursor = 0;
+                for (int i = 0; i < silenceStarts.Count; i++)
+                {
+                    double end = silenceStarts[i];
+                    if (end - cursor > Math.Max(1.0, segment * 0.35)) active.Add(Math.Min(cursor + Math.Max(0, (end - cursor - segment) / 2), Math.Max(0, duration - segment)));
+                    if (i < silenceEnds.Count) cursor = silenceEnds[i];
+                }
+                if (duration - cursor > Math.Max(1.0, segment * 0.35)) active.Add(Math.Min(cursor + Math.Max(0, (duration - cursor - segment) / 2), Math.Max(0, duration - segment)));
+            }
+            catch { }
+            if (active.Count == 0)
+            {
+                for (int i = 0; i < count; i++) active.Add(i * segment);
+            }
+            while (active.Count < count) active.Add(active[active.Count % Math.Max(1, active.Count)]);
+            active = active.OrderByDescending(value => value).ToList();
+            return active.Take(count).OrderBy(value => value).ToArray();
         }
 
         private static bool RunCutClip(string ffmpeg, string input, string outFile,
