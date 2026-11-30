@@ -836,6 +836,9 @@ namespace VanishApp
         private readonly ClipCard leftCard = new ClipCard();
         private readonly ClipCard centerCard = new ClipCard();
         private readonly ClipCard rightCard = new ClipCard();
+        private readonly ClipCard fourthCard = new ClipCard();
+        private readonly ClipCard fifthCard = new ClipCard();
+        private ClipCard[] clipCards;
 
         private bool busy;
         private volatile bool cancelCut;
@@ -845,6 +848,8 @@ namespace VanishApp
         // Параметры нарезки (меняются в окне «Настройки клипов»).
         private int clipCount = 5;
         private bool subtitlesEnabled = true;
+        private string aspectRatio = "9:16";
+        private string outputQuality = "720p";
         private FormWindowState previousWindowState = FormWindowState.Normal;
         private FormBorderStyle previousBorderStyle = FormBorderStyle.FixedSingle;
         private bool fullscreen;
@@ -967,19 +972,17 @@ namespace VanishApp
             clipBadge.Top = contentTop + 6;
             clipBadge.Width = rightWidth;
 
-            int cardGap = Math.Max(12, rightWidth / 24);
-            int cardWidth = Math.Max(82, (rightWidth - cardGap * 2) / 3);
+            int cardGap = Math.Max(8, rightWidth / 42);
+            int cardWidth = Math.Max(42, (rightWidth - cardGap * 4) / 5);
             int cardTop = clipBadge.Bottom + 56;
             int cardHeight = Math.Max(180, Math.Min(430, bottom - cardTop - 18));
-            leftCard.Left = rightLeft;
-            leftCard.Top = cardTop;
-            leftCard.Size = new Size(cardWidth, cardHeight);
-            centerCard.Left = leftCard.Right + cardGap;
-            centerCard.Top = cardTop;
-            centerCard.Size = new Size(cardWidth, cardHeight);
-            rightCard.Left = centerCard.Right + cardGap;
-            rightCard.Top = cardTop;
-            rightCard.Size = new Size(cardWidth, cardHeight);
+            if (clipCards == null) clipCards = new[] { leftCard, centerCard, rightCard, fourthCard, fifthCard };
+            for (int i = 0; i < clipCards.Length; i++)
+            {
+                clipCards[i].Left = rightLeft + i * (cardWidth + cardGap);
+                clipCards[i].Top = cardTop;
+                clipCards[i].Size = new Size(cardWidth, cardHeight);
+            }
 
             statsLabel.Left = 0;
             statsLabel.Top = height - 22;
@@ -1310,13 +1313,20 @@ namespace VanishApp
 
             leftCard.Click += ClipCardOnClick;
             centerCard.Click += ClipCardOnClick;
-            rightCard.Click += ClipCardOnClick;
+            fourthCard.Location = new Point(648 + (cardWidth + cardGap) * 3, cardTop);
+            fourthCard.Size = new Size(cardWidth, cardHeight);
+            fourthCard.TopColor = Color.FromArgb(62, 82, 76);
+            fourthCard.BottomColor = Color.FromArgb(20, 31, 29);
+            fifthCard.Location = new Point(648 + (cardWidth + cardGap) * 4, cardTop);
+            fifthCard.Size = new Size(cardWidth, cardHeight);
+            fifthCard.TopColor = Color.FromArgb(91, 67, 72);
+            fifthCard.BottomColor = Color.FromArgb(32, 22, 27);
+            clipCards = new[] { leftCard, centerCard, rightCard, fourthCard, fifthCard };
+            foreach (ClipCard card in clipCards) card.Click += ClipCardOnClick;
 
             // Подписи «откуда клип» (источники/лицензии) убраны — под карточками ничего нет.
             Controls.Add(clipBadge);
-            Controls.Add(leftCard);
-            Controls.Add(centerCard);
-            Controls.Add(rightCard);
+            foreach (ClipCard card in clipCards) Controls.Add(card);
         }
 
         // Нижняя строка со статистикой.
@@ -1461,12 +1471,14 @@ namespace VanishApp
 
         private void SettingsLabelOnClick(object sender, EventArgs e)
         {
-            using (SettingsDialog dialog = new SettingsDialog(clipCount, subtitlesEnabled))
+            using (SettingsDialog dialog = new SettingsDialog(clipCount, subtitlesEnabled, aspectRatio, outputQuality))
             {
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     clipCount = dialog.ClipCount;
                     subtitlesEnabled = dialog.Subtitles;
+                    aspectRatio = dialog.AspectRatio;
+                    outputQuality = dialog.OutputQuality;
                     UpdateSettingsLabel();
                     SetStatus("Настройки клипов обновлены: " + clipCount + " клипов" +
                         (subtitlesEnabled ? ", субтитры включены." : ", субтитры выключены."), Theme.TextMuted);
@@ -1482,7 +1494,7 @@ namespace VanishApp
             }
             else
             {
-                settingsLabel.Text = "Настройки клипов ⌄      " + clipCount + " клипов" +
+                settingsLabel.Text = "Настройки клипов ⌄      " + clipCount + " клипов, " + aspectRatio + ", " + outputQuality +
                     (subtitlesEnabled ? ", субтитры" : ", без субтитров");
             }
         }
@@ -1653,6 +1665,7 @@ namespace VanishApp
                 c => ReportProgress(20 + (int)(c * 0.80)),
                 s => ReportStatus(s, Theme.Accent),
                 () => cancelCut,
+                aspectRatio, outputQuality,
                 out outputs, out cutError);
 
             if (outputs != null && outputs.Length > 0)
@@ -1760,6 +1773,8 @@ namespace VanishApp
             leftCard.Selected = false;
             centerCard.Selected = false;
             rightCard.Selected = false;
+            fourthCard.Selected = false;
+            fifthCard.Selected = false;
             linkBox.Clear();
             SetStatus(DefaultStatusText, Theme.TextFaint);
             linkBox.Focus();
@@ -1776,7 +1791,7 @@ namespace VanishApp
 
             SelectCard(card);
 
-            int index = card == leftCard ? 0 : card == centerCard ? 1 : 2;
+            int index = Array.IndexOf(clipCards, card);
 
             if (clipFiles == null || clipFiles.Length == 0)
             {
@@ -1807,6 +1822,8 @@ namespace VanishApp
             leftCard.Selected = card == leftCard;
             centerCard.Selected = card == centerCard;
             rightCard.Selected = card == rightCard;
+            fourthCard.Selected = card == fourthCard;
+            fifthCard.Selected = card == fifthCard;
         }
 
         // Клик по логотипу «Vanish» — то же, что Esc: сброс к исходному виду.
@@ -2009,21 +2026,25 @@ namespace VanishApp
     {
         public int ClipCount;
         public bool Subtitles;
+        public string AspectRatio;
+        public string OutputQuality;
 
         private readonly RoundButton fiveButton = new RoundButton();
         private readonly RoundButton tenButton = new RoundButton();
         private readonly RoundButton subtitlesButton = new RoundButton();
 
-        public SettingsDialog(int currentCount, bool currentSubtitles)
+        public SettingsDialog(int currentCount, bool currentSubtitles, string currentAspectRatio, string currentQuality)
         {
             ClipCount = currentCount;
             Subtitles = currentSubtitles;
+            AspectRatio = currentAspectRatio;
+            OutputQuality = currentQuality;
 
             SuspendLayout();
             DoubleBuffered = true;
 
             Text = "Настройки клипов — Vanish";
-            ClientSize = new Size(480, 330);
+            ClientSize = new Size(480, 430);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -2078,6 +2099,25 @@ namespace VanishApp
                 subtitlesButton.Invalidate();
             };
 
+            Label formatLabel = new Label { Text = "Соотношение сторон", Font = new Font("Segoe UI", 11f), ForeColor = Theme.TextMain, BackColor = Color.Transparent, Location = new Point(26, 198), AutoSize = true };
+            RoundButton verticalButton = new RoundButton();
+            RoundButton squareButton = new RoundButton();
+            RoundButton wideButton = new RoundButton();
+            ConfigureSegmentButton(verticalButton, "9:16", new Point(26, 228));
+            ConfigureSegmentButton(squareButton, "1:1", new Point(134, 228));
+            ConfigureSegmentButton(wideButton, "16:9", new Point(242, 228));
+            verticalButton.Click += (s, e) => { AspectRatio = "9:16"; RefreshFormat(); };
+            squareButton.Click += (s, e) => { AspectRatio = "1:1"; RefreshFormat(); };
+            wideButton.Click += (s, e) => { AspectRatio = "16:9"; RefreshFormat(); };
+
+            Label qualityLabel = new Label { Text = "Качество", Font = new Font("Segoe UI", 11f), ForeColor = Theme.TextMain, BackColor = Color.Transparent, Location = new Point(26, 276), AutoSize = true };
+            RoundButton sdButton = new RoundButton();
+            RoundButton hdButton = new RoundButton();
+            ConfigureSegmentButton(sdButton, "720p", new Point(26, 306));
+            ConfigureSegmentButton(hdButton, "1080p", new Point(134, 306));
+            sdButton.Click += (s, e) => { OutputQuality = "720p"; RefreshFormat(); };
+            hdButton.Click += (s, e) => { OutputQuality = "1080p"; RefreshFormat(); };
+
             RoundButton cancel = new RoundButton
             {
                 Text = "Отмена",
@@ -2090,7 +2130,7 @@ namespace VanishApp
                 BorderColor = Theme.PillBorder,
                 BorderWidth = 1,
                 CornerRadius = 12,
-                Location = new Point(26, 254),
+                Location = new Point(26, 362),
                 Size = new Size(204, 46)
             };
             cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
@@ -2107,7 +2147,7 @@ namespace VanishApp
                 PressedTopColor = Theme.AccentPressedLight,
                 PressedBottomColor = Theme.AccentPressedDark,
                 CornerRadius = 12,
-                Location = new Point(242, 254),
+                Location = new Point(242, 362),
                 Size = new Size(212, 46)
             };
             save.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
@@ -2120,10 +2160,18 @@ namespace VanishApp
             Controls.Add(tenButton);
             Controls.Add(subtitlesLabel);
             Controls.Add(subtitlesButton);
+            Controls.Add(formatLabel);
+            Controls.Add(verticalButton);
+            Controls.Add(squareButton);
+            Controls.Add(wideButton);
+            Controls.Add(qualityLabel);
+            Controls.Add(sdButton);
+            Controls.Add(hdButton);
             Controls.Add(cancel);
             Controls.Add(save);
 
             RefreshSelection();
+            RefreshFormat();
             ResumeLayout(false);
         }
         private void ConfigureSegmentButton(RoundButton button, string text, Point location)
@@ -2138,6 +2186,17 @@ namespace VanishApp
         {
             StyleSegment(fiveButton, ClipCount == 5);
             StyleSegment(tenButton, ClipCount == 10);
+        }
+
+        private void RefreshFormat()
+        {
+            foreach (Control control in Controls)
+            {
+                RoundButton button = control as RoundButton;
+                if (button == null) continue;
+                if (button.Text == "9:16" || button.Text == "1:1" || button.Text == "16:9") StyleSegment(button, button.Text == AspectRatio);
+                if (button.Text == "720p" || button.Text == "1080p") StyleSegment(button, button.Text == OutputQuality);
+            }
         }
 
         private static void StyleSegment(RoundButton button, bool selected)
@@ -2361,6 +2420,7 @@ namespace VanishApp
         // Режет видео на count вертикальных клипов 9:16 и складывает их в outDir.
         public static void Cut(string ffmpeg, string input, string outDir, int count, bool subtitles,
             Action<double> onProgress, Action<string> onStatus, Func<bool> isCancelled,
+            string aspectRatio, string quality,
             out string[] outputs, out string error)
         {
             outputs = null;
@@ -2396,7 +2456,7 @@ namespace VanishApp
 
                 onStatus("Нарезаю клип " + (i + 1) + " из " + count + "...");
 
-                if (!RunCutClip(ffmpeg, input, outFile, start, segment, subtitles, i + 1,
+                if (!RunCutClip(ffmpeg, input, outFile, start, segment, subtitles, i + 1, aspectRatio, quality,
                         clipProgress => onProgress((i + clipProgress / 100.0) / count * 100),
                         out error))
                 {
@@ -2409,12 +2469,15 @@ namespace VanishApp
         }
 
         private static bool RunCutClip(string ffmpeg, string input, string outFile,
-            double start, double duration, bool subtitles, int clipNumber,
+            double start, double duration, bool subtitles, int clipNumber, string aspectRatio, string quality,
             Action<double> onClipProgress, out string error)
         {
             error = null;
 
-            string vf = "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280";
+            int width = quality == "1080p" ? 1080 : 720;
+            int height = aspectRatio == "16:9" ? (quality == "1080p" ? 608 : 405) :
+                aspectRatio == "1:1" ? width : (quality == "1080p" ? 1920 : 1280);
+            string vf = "scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height;
             if (subtitles)
             {
                 string font = "C\\:/Windows/Fonts/arial.ttf";
